@@ -1,0 +1,59 @@
+# GitHub Actions workflow: run the checks, clean install and messages included.
+#
+# Author: Marcus Grant
+# Created: 2026-12-28
+# License: AGPL-3.0-or-later
+
+name: ci
+
+on:
+  push:
+    branches-ignore: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      # Full history, so the message check can see every new commit.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install just and uv
+        env:
+          JUST_URL: https://github.com/casey/just/releases/download/1.60.0/just-1.60.0-x86_64-unknown-linux-musl.tar.gz
+          JUST_SHA256: c8f0c3c43a4ad4061857a491dce23427f2828f24cff2ebb6dd8d8024ba79a131
+          UV_URL: https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-unknown-linux-gnu.tar.gz
+          UV_SHA256: 5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL -o just.tar.gz "$JUST_URL"
+          curl -fsSL -o uv.tar.gz "$UV_URL"
+          echo "$JUST_SHA256  just.tar.gz" | sha256sum -c -
+          echo "$UV_SHA256  uv.tar.gz" | sha256sum -c -
+          sudo tar -xzf just.tar.gz -C /usr/local/bin just
+          sudo tar -xzf uv.tar.gz -C /usr/local/bin --strip-components=1
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      # The suite fails when the hooks are not installed.
+      - name: Install the git hooks
+        run: just setup
+
+      - name: Run just check
+        run: just check
+
+      # The last two run even when an earlier step fails, so every result shows.
+      - name: Run the clean-install check
+        if: ${{ !cancelled() }}
+        run: just clean-install
+
+      - name: Check commit messages
+        if: ${{ !cancelled() }}
+        run: python3 script/check_message.py origin/main
