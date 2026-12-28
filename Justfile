@@ -2,6 +2,10 @@ default: check
 
 check: lint typecheck test
 
+# Activate the git hooks in hook/ for this clone. Safe to rerun.
+setup:
+    git config --local core.hooksPath hook
+
 lint:
     uv run ruff check
 

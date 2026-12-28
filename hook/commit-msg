@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""
+Git commit-msg hook: enforce "Commit message format" in doc/CONTRIBUTE.md.
+
+What git strips is dropped first, so comment lines and the diff that
+`git commit -v` adds are never checked. Exits 1 on a bad message, after
+reporting everything wrong with it. Standard library only.
+
+Author: Marcus Grant
+Created: 2026-12-28
+License: AGPL-3.0-or-later
+"""
+
+import re
+import string
+import sys
+
+PREFIXES = ("Pln", "Ft", "Fix", "Ref", "Doc", "Chr", "Tst")
+TITLE_MAX = 50
+BODY_MAX = 72
+
+TITLE = re.compile(rf"(?:{'|'.join(PREFIXES)}): [A-Z0-9].*")
+BODY_LINE = re.compile(r"(?:  )*- .+")
+LINK = re.compile(r"https?://", re.IGNORECASE)
+SIGNATURE = re.compile(r"(?:Co-Authored-By|Signed-off-by):", re.IGNORECASE)
+# What "surrogateescape" turns a byte that is not valid UTF-8 into.
+INVALID_BYTE = re.compile("[\udc80-\udcff]")
+
+
+def strip_ignored(text: str) -> str:
+    """Drop what git itself strips: the scissors section and "#" lines."""
+    kept = []
+    for line in text.split("\n"):
+        # Test this first: the scissors line also starts with "#"
+        if line.startswith("# ------------------------ >8"):
+            break
+        if not line.startswith("#"):
+            kept.append(line)
+    # ASCII whitespace only, so a stray no-break space is still refused.
+    return "\n".join(kept).strip(string.whitespace)
+
+
+def title_errors(title: str) -> list[str]:
+    """Return what is wrong with the title line."""
+    errors = []
+    if len(title) > TITLE_MAX:
+        errors.append(f"Commit title too long ({len(title)} chars, max {TITLE_MAX})")
+        errors.append(f"Title: {title}")
+    if not TITLE.fullmatch(title):
+        errors.append("Invalid commit message format")
+        errors.append("Expected: <prefix>: <message>")
+        errors.append(f"- Prefix: one of {', '.join(PREFIXES)}")
+        errors.append("- Message: starts with capital letter or number")
+        errors.append(f"Got: {title}")
+    return errors
+
+
+def content_errors(content: str) -> list[str]:
+    """Return what is wrong anywhere in the message, title included."""
+    errors = []
+    if INVALID_BYTE.search(content):
+        errors.append("Commit message is not valid UTF-8")
+    elif not content.isascii():
+        errors.append("Non-ASCII characters not allowed in commit messages")
+    if LINK.search(content):
+        errors.append("Links not allowed in commit messages")
+    if SIGNATURE.search(content):
+        errors.append("Signature blocks not allowed in commit messages")
+        errors.append("Remove Co-Authored-By and Signed-off-by")
+    return errors
+
+
+def body_errors(lines: list[str]) -> list[str]:
+    """Return what is wrong with the lines after the title."""
+    errors = []
+    if len(lines) > 1 and lines[1] != "":
+        errors.append("Missing blank line between title and body")
+    for number, line in enumerate(lines[2:], start=3):
+        if line == "":
+            continue
+        if len(line) > BODY_MAX:
+            errors.append(
+                f"Body line {number} too long ({len(line)} chars, max {BODY_MAX})"
+            )
+            errors.append(f"Line: {line}")
+        if not BODY_LINE.fullmatch(line):
+            errors.append(f"Body line {number} invalid format")
+            errors.append("Expected: even number of spaces (0, 2, 4...) + \"- \" + text")
+            errors.append(f"Got: {line}")
+    return errors
+
+
+def message_errors(content: str) -> list[str]:
+    """Return everything wrong with a stripped message."""
+    if not content:
+        return ["Empty commit message"]
+    lines = content.split("\n")
+    return [*title_errors(lines[0]), *content_errors(content), *body_errors(lines)]
+
+
+def main() -> int:
+    """Check the message file git names, and return the exit code."""
+    # Fixed encoding and escaped bytes, so no locale or input can crash this.
+    with open(sys.argv[1], encoding="utf-8", errors="surrogateescape") as file:
+        errors = message_errors(strip_ignored(file.read()))
+    for error in errors:
+        print("Error: " + error.encode("ascii", "backslashreplace").decode("ascii"))
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

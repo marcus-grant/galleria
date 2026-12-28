@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+#
+# Git pre-commit hook: refuse a commit on main, then require `just check`.
+#
+# Author: Marcus Grant
+# Created: 2026-12-28
+# License: AGPL-3.0-or-later
+
+set -euo pipefail
+
+# Empty on a detached HEAD, which is treated like an ordinary branch.
+branch="$(git symbolic-ref --quiet --short HEAD || true)"
+
+if [[ "$branch" == "main" ]]; then
+    echo "Refusing to commit: main is checked out. Use a branch." >&2
+    exit 1
+fi
+
+# Git sets some of these for hooks. Left in place, a test that runs git
+# could write to this repository instead of its own.
+git_vars="$(git rev-parse --local-env-vars)"
+# Unquoted on purpose: one name per word.
+unset $git_vars
+
+if ! just check; then
+    echo "Refusing to commit: \`just check\` failed." >&2
+    exit 1
+fi
