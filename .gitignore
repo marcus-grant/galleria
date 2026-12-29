@@ -212,6 +212,9 @@ marimo/_static/
 marimo/_lsp/
 __marimo__/
 
+# Claude Code's local settings and worktrees
+.claude/
+
 # Project specific
 pics/
 pics-web/

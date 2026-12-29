@@ -62,7 +62,7 @@ effort spent making it precise is repaid at review time.
 
 ### Which workflow is in use
 
-The roles above are held by whoever the maintainer assigns, and two
+The roles above are held by whoever the maintainer assigns, and three
 arrangements are in regular use.
 The maintainer picks one at the start of a change and says so.
 
@@ -81,10 +81,17 @@ stub has no body, and a test stub has no assertions.
 Pre-filling either hands back code that must be deleted and rewritten.
 One atomic step per exchange, confirmed before the next begins.
 
+In per-PR review, a developer holds author for a whole PR.
+The developer plans every commit in one plan, then commits and pushes
+each one and writes its message.
+The reviewer reviews the pushed branch.
+[QA.md](QA.md) describes this arrangement under "Per-PR review".
+
 The plan-first rule, the pre-commit gate, commit sizing and message
 format, the style rules, the documentation discipline, and the manual
-acceptance run apply in both.
-What differs is only who fills the bodies and how sign-off is reported.
+acceptance run apply in all three.
+What differs is only who fills the bodies, how sign-off is reported,
+and who writes the commit messages.
 
 ## Planning
 
@@ -243,6 +250,52 @@ The expected lists live in `script/check_clean_install.py`.
 `expected_files` and `missing_outputs` name the build outputs.
 A change that adds package data or a build output extends them in the
 same commit.
+
+### Git hooks and CI
+
+`just setup` activates the git hooks in `hook/`.
+Run it once in each clone; it is safe to run again.
+Git worktrees of that clone share the setting.
+The test suite fails in a clone where the hooks are not active.
+
+- `pre-commit` guards the commit itself:
+  - It refuses a commit while `main` is checked out.
+  - Otherwise it runs `just check` and refuses the commit if that fails.
+- `commit-msg` refuses a message that breaks "Commit message format":
+  - It accepts only the prefixes listed there, spelled exactly so.
+  - It refuses non-ASCII characters, web links and signature lines.
+  - It reports everything wrong with a message at once.
+
+Some git commands need care:
+
+- `commit-msg` refuses git's default merge title.
+  - A local merge needs a written message.
+- `git merge` does not run `pre-commit` when there are no conflicts.
+  - This is true on `main` too.
+  - A fast-forward merge runs neither hook.
+  - Merge into `main` through a pull request, not locally.
+- `git revert` on its own runs neither hook, not even on `main`.
+  - Use `git revert --no-commit COMMIT` instead.
+  - Then run `git commit` with a written message, so that both hooks run.
+  - CI refuses a default revert title on a pushed branch.
+- `commit-msg` does not check lines that start with "#".
+  - `git commit -m` keeps such lines in the message.
+  - Never start a line of a message with "#".
+
+CI runs on GitHub Actions on every push to any branch except `main`.
+It installs the dependencies and the hooks, then runs these in order.
+The last two run even if an earlier step fails.
+
+- `just check`
+- `just clean-install`, which neither `just check` nor a hook runs
+- `hook/commit-msg` on every commit the branch adds to `main`
+  - `script/check_message.py` does this, and it skips merge commits.
+
+To run the message check locally:
+
+```bash
+python3 script/check_message.py origin/main
+```
 
 ### Commit sizing
 

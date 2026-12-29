@@ -25,13 +25,18 @@ test/
   command/          # Command layer tests
   config/           # Configuration tests
   debug/            # Debug tooling tests
+  hook/             # The git hooks and the recipe that installs them
   models/           # Data model tests
+  script/           # Developer script tests
   services/         # Service layer tests
   template/         # Template rendering tests
   vendor/           # Pin tests for vendored files
-  conftest.py       # Shared helpers
+  conftest.py       # Shared helpers, git helpers and `repo` included
   test_fixture.py   # The committed fixture collection stays valid
 ```
+
+`run`, `git` and `head` in `conftest.py` are for tests that run real git.
+The `repo` fixture beside them gives such a test a temporary repository.
 
 ## Fixture Collection
 
