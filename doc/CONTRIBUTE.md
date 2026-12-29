@@ -270,6 +270,10 @@ Some git commands need care:
 
 - `commit-msg` refuses git's default merge title.
   - A local merge needs a written message.
+- `git merge` does not run `pre-commit` when there are no conflicts.
+  - This is true on `main` too.
+  - A fast-forward merge runs neither hook.
+  - Merge into `main` through a pull request, not locally.
 - `git revert` on its own runs neither hook, not even on `main`.
   - Use `git revert --no-commit COMMIT` instead.
   - Then run `git commit` with a written message, so that both hooks run.
