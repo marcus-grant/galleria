@@ -195,3 +195,108 @@ A change is signed off when all of the following hold:
 Open items go back as specific, surgical requests, not as a direction
 to start over.
 
+## Per-PR review
+
+The developer builds a whole PR from one approved plan.
+The reviewer reviews it once its commits are pushed.
+The rest of this document applies here too, except where this section
+says otherwise.
+
+### Roles in per-PR review
+
+- The maintainer:
+  - decides scope and approves the plan;
+  - can stop a run at any point;
+  - relays messages between the reviewer and the developer;
+  - opens the PR and merges it, and merging is the approval;
+  - makes some commits by hand, such as those that handle secrets.
+- The developer holds the author role.
+  - It plans, implements, commits and pushes the PR's commits.
+  - It writes the commit messages, unlike in the per-commit workflow.
+- The reviewer works apart from the developer, in its own clone.
+  - It reads CONTRIBUTE.md and this document first.
+  - It shapes the PR as ordered commits, with a spec for each.
+  - It reviews the plan and the pushed commits.
+  - It never commits or merges.
+
+### What per-PR review relies on
+
+- Active git hooks and CI, as CONTRIBUTE.md describes.
+- Claude Code permission rules in the developer's user account.
+  - They deny `git commit` with `--no-verify` or `-n`, and all of `gh`.
+  - They prevent careless slips and are not a security boundary.
+  - They belong to the machine, so `.claude/` is never committed.
+
+### The plan
+
+- The developer plans every commit of the PR in one plan.
+- A commit that another one depends on comes first, and the plan says why.
+- No work begins before the maintainer approves the plan.
+- A revised plan contains only the changes to the original plan.
+
+### The run
+
+- A run starts with these steps, and stops if one fails:
+  - switch to the PR branch;
+  - run `uv sync --locked`;
+  - run `just setup`;
+  - confirm that `git config --local core.hooksPath` prints `hook`;
+  - run `just check`.
+- Each commit that changes behavior follows red, green, refactor.
+  - A new test that passes before its implementation proves nothing.
+  - The developer stops and reports it, unless the plan expected it.
+- The developer pushes after every commit.
+- It reads the CI result after each push, and stops if CI failed.
+  - It uses the public GitHub API, without logging in.
+- After each commit it reports:
+  - the subject, one sentence on what changed, and pass or fail;
+  - the diff stat;
+  - the tests that failed before the implementation.
+- It stops, reports and waits when it meets:
+  - a test failure it cannot resolve within the plan;
+  - work beyond the plan;
+  - a solution the plan does not describe, before committing it;
+  - docs that contradict the code;
+  - an unclear question about the manifest contract.
+- It never:
+  - commits to main;
+  - force-pushes or rewrites pushed history;
+  - bypasses a hook;
+  - reads credentials or environment variables;
+  - uses `gh`, comments on a PR or opens one;
+  - writes outside the repository, except to temporary files.
+
+### Review of the pushed branch
+
+- The reviewer checks out the pushed branch in its own clone.
+- It reruns every commit, including the red phase.
+  - A commit's new tests must fail on the code of the commit before it.
+  - The exceptions are the ones the plan expected to pass.
+- It reviews each commit on the ladder, commit message included.
+- It leaves no comments on GitHub.
+- The maintainer relays the findings to the developer.
+  - They land as `Fix:` or `Ref:` commits on the same branch.
+- The reviewer then signs the branch off or returns it.
+
+### Visual review
+
+A change with a visible effect also gets a visual review.
+The reviewer builds the pushed branch from `fixture/collection/`:
+
+```bash
+uv run python -m galleria build --derive \
+  --original-manifest fixture/collection/manifest.json \
+  --output-dir output
+```
+
+- The reviewer sends the maintainer screenshots of the result.
+  - They show the changed pages at phone and desktop widths.
+- The maintainer's comments become new commits on the branch.
+  - A comment outside the PR's scope waits for a later PR.
+- The real-data run in "The manual acceptance run" still applies.
+
+### Stopping a run
+
+- The maintainer can interrupt the developer at any point.
+- Pushed commits stay, and problems are fixed in later commits.
+- Only the maintainer may reset or force-push a branch.

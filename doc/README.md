@@ -17,7 +17,7 @@ those, and links the standing documents that live at this level.
   Read before making a change.
 - [QA](QA.md).
   How a change is verified before it is submitted: the review ladder,
-  the probe kit, and the manual acceptance run.
+  the probe kit, the manual acceptance run, and per-PR review.
 - [CHANGELOG](CHANGELOG.md).
   What has landed, most recent first.
 - [Plan](plan/).
