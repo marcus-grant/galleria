@@ -3,6 +3,25 @@
 Most recent first.
 Pre-split history is archived under [changelog/](changelog/).
 
+## 2026-12-29
+
+### chr/quality-gate
+
+- Git hooks in `hook/`, activated once per clone by `just setup`.
+  - `pre-commit` refuses a commit on `main` or with a failing `just check`.
+  - `commit-msg` enforces the message format in CONTRIBUTE.
+  - The test suite fails in a clone where the hooks are not active.
+- CI on GitHub Actions for every push to a branch other than `main`.
+  - It runs `just check`, `just clean-install`, and the message check.
+  - `script/check_message.py` runs `commit-msg` on each new commit.
+- `.claude/` is ignored by git, and so by ruff.
+- Git test helpers and a `repo` fixture added to `test/conftest.py`.
+- Per-PR review documented beside the existing workflows.
+  - CONTRIBUTE: git hooks and CI, and which workflow is in use.
+  - QA: the roles, the run, and visual review.
+  - The documentation and testing READMEs.
+- Hooks, message check, and workflow ported from normpic at 3dda901.
+
 ## 2026-11-25
 
 ### ft/gallery-styling
