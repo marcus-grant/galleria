@@ -55,10 +55,10 @@ def build_gallery(cfg: Config, collection: str, records: list[PicRenditions]) ->
     two levels below the site root, so templates prefix hrefs with
     root. The stylesheets are emitted flat beside the pages, and every
     page links them by name through the asset map, prefixed with
-    asset_base for the pic/ depth. A missing or broken template raises; there is no silent
-    partial build. The grid index artifact is written beside the pages
-    first; its file name is returned and given to each grid page as
-    grid_index.
+    asset_base for the pic/ depth. A missing or broken template raises;
+    there is no silent partial build. The grid index artifact is written
+    beside the pages first; its file name is returned and given to each
+    grid page as grid_index.
     """
     renderer = TemplateRenderer()
     site_dir = cfg.output_dir / "gallery" / collection

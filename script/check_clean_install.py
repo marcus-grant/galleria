@@ -23,7 +23,7 @@ COLLECTION = "fixture"
 SENTINEL = "__STEM__"
 
 # Package data the installed distribution must ship, relative to
-# site-packages. The list ft/gallery-styling extends as assets land.
+# site-packages. Extend this list whenever package data is added.
 PACKAGE_FILES = [
     "galleria/asset/gallery.css",
     "galleria/vendor/pico/pico.min.css",
