@@ -243,6 +243,101 @@ class TestOrientation:
         assert img.size == (40, 80)
 
 
+def _halves(mode: str, left, right) -> Image.Image:
+    """An 80x40 image of two flat halves."""
+    img = Image.new(mode, (80, 40), left)
+    img.paste(right, (40, 0, 80, 40))
+    return img
+
+
+def _save_png(directory: Path, img: Image.Image, **options) -> Path:
+    """Save img as the PNG source of a derive."""
+    img.save(path := directory / "source.png", **options)
+    return path
+
+
+RED, BLUE, WHITE = (255, 0, 0), (0, 0, 255), (255, 255, 255)
+GRAY_16 = 30000  # A mid gray of 16 bits, 117 of 8
+
+
+class TestTransparency:
+    """Every kind of source derives, transparent or not."""
+
+    # The colors of the left and right halves. None is transparent.
+    SOURCES = {
+        "rgba": (None, BLUE),
+        "gray alpha": (None, (90, 90, 90)),
+        "palette": (RED, BLUE),
+        "clear palette": (None, BLUE),
+        "color key": (None, BLUE),
+        "gray key": (None, (90, 90, 90)),
+        "gray 16 bit": ((117, 117, 117), (117, 117, 117)),
+        "keyed 16 bit": ((117, 117, 117), (117, 117, 117)),  # The key is ignored
+    }
+
+    def _src(self, directory: Path, kind: str) -> Path:
+        """Save a source PNG of one of the SOURCES kinds."""
+        options = {}
+        match kind:
+            case "rgba":
+                img = _halves("RGBA", (*RED, 0), (*BLUE, 255))
+            case "gray alpha":
+                img = _halves("LA", (0, 0), (90, 255))
+            case "palette":
+                img = _halves("RGB", RED, BLUE).quantize(4)
+            case "clear palette":
+                img = _halves("RGB", RED, BLUE).quantize(4)
+                options["transparency"] = img.getpixel((0, 0))
+            case "color key":
+                img = _halves("RGB", RED, BLUE)
+                options["transparency"] = RED
+            case "gray key":
+                img = _halves("L", 10, 90)
+                options["transparency"] = 10
+            case "keyed 16 bit":
+                img = Image.new("I;16", (80, 40), GRAY_16)
+                options["transparency"] = GRAY_16
+            case _:
+                img = Image.new("I;16", (80, 40), GRAY_16)
+        return _save_png(directory, img, **options)
+
+    @pytest.mark.parametrize("fmt", [Format.JPEG, Format.PJPEG])
+    @pytest.mark.parametrize("kind", SOURCES)
+    def test_jpeg_puts_transparent_areas_on_white(self, kind, fmt, tmp_path):
+        """JPEG has no transparency, so what is clear becomes white."""
+        img = _derived(self._src(tmp_path, kind), fmt).convert("RGB")
+        left, right = self.SOURCES[kind]
+        assert _near(img.getpixel((5, 10)), left or WHITE)
+        assert _near(img.getpixel((35, 10)), right)
+
+    @pytest.mark.parametrize("kind", SOURCES)
+    def test_webp_keeps_transparent_areas(self, kind, tmp_path):
+        """What is clear stays clear, and everything else is opaque."""
+        img = _derived(self._src(tmp_path, kind)).convert("RGBA")
+        left, right = self.SOURCES[kind]
+        if left is None:
+            assert img.getchannel("A").getpixel((5, 10)) == 0
+        else:
+            assert _near(img.getpixel((5, 10)), (*left, 255))
+        assert _near(img.getpixel((35, 10)), (*right, 255))
+
+    def test_partly_transparent_areas_blend_into_white(self, tmp_path):
+        """Half-clear red on white is pink, not red and not white."""
+        img = Image.new("RGBA", (80, 40), (*RED, 128))
+        out = _derived(_save_png(tmp_path, img), Format.JPEG)
+        assert _near(out.getpixel((5, 10)), (255, 127, 127))
+
+    @pytest.mark.parametrize("fmt", list(Format))
+    def test_palette_images_shrink_smoothly(self, fmt, tmp_path):
+        """One-pixel black and white stripes average to gray at half size."""
+        img = Image.new("RGB", (80, 40), WHITE)
+        for x in range(0, 80, 2):
+            img.paste((0, 0, 0), (x, 0, x + 1, 40))
+        src = _save_png(tmp_path, img.quantize(2))
+        out = _derived(src, fmt).convert("L")
+        assert _near((out.getpixel((20, 10)),), (127,), tolerance=20)
+
+
 class _Recorder:
     """A stand-in generator that writes a stub file and records its calls."""
 

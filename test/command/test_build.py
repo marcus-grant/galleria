@@ -371,6 +371,21 @@ class TestBuildCommand:
         assert result.exit_code == 0
         assert (out / "pics" / "wedding" / "thumb" / "a.webp").exists()
 
+    def test_transparent_png_reaches_the_grid(self, tmp_path: Path):
+        """A photo with transparency derives and is shown like any other."""
+        names = [Path("a.jpg"), Path("b.png")]
+        man = _write_collection(tmp_path / "m.json", tmp_path / "src", names)
+        clear = Image.new("RGBA", (800, 600), (255, 0, 0, 0))
+        clear.save(tmp_path / "src" / "b.png")
+        out = tmp_path / "out"
+        args = ["--original-manifest", str(man), "--output-dir", str(out)]
+        result = CliRunner().invoke(cli, ["build", "--derive", *args])
+        assert result.exit_code == 0
+        page = out / "gallery" / "wedding" / "page1.html"
+        soup = BSoup(page.read_text(), "html.parser")
+        links = soup.select(".pic-cell:not(template *) a")
+        assert [a["href"] for a in links] == ["pic/a.html", "pic/b.html"]
+
     def test_validate_flag_reports_the_merge(self, tmp_path: Path):
         """Build --validate prints the tracked-pics report before building."""
         names = [Path("a.jpg")]

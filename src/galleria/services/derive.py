@@ -64,12 +64,40 @@ def _upright(img: Img.Image) -> Img.Image:
     return img if method is None else img.transpose(method)
 
 
+def _working_mode(img: Img.Image) -> Img.Image:
+    """Return img in a mode that resizes smoothly and keeps its transparency.
+
+    Must run before the resize: Pillow resizes palette images without
+    smoothing, and smoothing would blur a transparent color key into
+    colors that no longer match it. 16-bit grayscale is scaled to 8
+    bits, because converting it directly clips it to white; a color key
+    in it is ignored. Other modes come back as they are.
+    """
+    if img.mode.startswith("I;16"):
+        img.info.pop("transparency", None)
+        return img.convert("I").point(lambda v: v * (1 / 257) + 0.5).convert("L")
+    if img.mode in ("P", "PA"):
+        return img.convert("RGBA" if img.has_transparency_data else "RGB")
+    if img.mode in ("RGB", "L") and img.has_transparency_data:
+        return img.convert({"RGB": "RGBA", "L": "LA"}[img.mode])
+    return img
+
+
+def _on_white(img: Img.Image) -> Img.Image:
+    """Return img with its transparent areas on white, and no alpha."""
+    if img.mode not in ("RGBA", "LA"):
+        return img
+    white = Img.new("RGBA", img.size, "white")
+    return Img.alpha_composite(white, img.convert("RGBA")).convert("RGB")
+
+
 def derive_rendition(
     src_path: Path, dest_dir: Path, stem: Path, spec: RenditionSpec
 ) -> Path:
     """Encode src_path into dest_dir as stem plus the spec's extension.
 
     The image is written upright, without an orientation tag.
+    Transparent areas stay transparent in WebP and become white in JPEG.
 
     The output filename comes from the spec's format, so the written
     extension can never disagree with the encoded bytes. Any OSError
@@ -82,9 +110,13 @@ def derive_rendition(
     path.parent.mkdir(parents=True, exist_ok=True)
     dim = spec.max_dimension
     try:
-        with Img.open(src_path) as img:
+        with Img.open(src_path) as src:
+            img = _working_mode(src)
             img.thumbnail((dim, dim), Img.Resampling.LANCZOS)
-            _upright(img).save(path, spec.format.pil_name, **spec.pil_args)
+            img = _upright(img)
+            if spec.format.pil_name == "JPEG":
+                img = _on_white(img)
+            img.save(path, spec.format.pil_name, **spec.pil_args)
     except OSError as e:  # Parent class to whole domain of derive error causes
         raise DeriveError(src_path, path, spec, cause=e)
     return path
