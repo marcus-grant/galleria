@@ -100,6 +100,12 @@ class TestGalleryPage:
         meta = soup.find("meta", {"name": "robots"})
         assert meta is not None and meta["content"] == "noindex, nofollow"
 
+    @pytest.mark.parametrize("page", [1, 2])
+    def test_title_names_the_collection(self, page: int):
+        """Every grid page is titled by its own collection."""
+        soup = _page([_record("a")], collection="guest", page=page, pages=2)
+        assert _one(soup, "title").get_text() == "guest Gallery"
+
     def test_one_grid_container(self):
         """Exactly one grid container renders, carrying the grid block."""
         assert len(_page([_record("a")]).select(".pic-grid")) == 1
@@ -305,6 +311,11 @@ class TestCellTemplate:
 
 class TestPicPage:
     """The per-photo page: display rendition, original, download, neighbors."""
+
+    def test_title_names_the_photo_and_the_collection(self):
+        """The title is the photo's stem, then the collection."""
+        soup = _pic_page(_record("a"))
+        assert _one(soup, "title").get_text() == "a - wedding Gallery"
 
     def test_shows_the_display_rendition(self):
         """The main img src is root plus the display href."""
