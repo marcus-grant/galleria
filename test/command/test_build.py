@@ -204,6 +204,43 @@ class TestBuildGalleryGridIndex:
         (artifact,) = self._artifacts(out)
         assert json.loads(artifact.read_text()) == self._rendered_stems(out)
 
+    def _walk(self, out: Path, stem: str, rel: str) -> list[str]:
+        """Photo page stems reached from stem by following its rel links."""
+        stems = [stem]
+        while True:
+            page = self._site(out) / "pic" / f"{stems[-1]}.html"
+            soup = BSoup(page.read_text(), "html.parser")
+            if (link := soup.select_one(f"a[rel={rel}]")) is None:
+                return stems
+            stems.append(Path(str(link["href"])).stem)
+
+    def test_photos_without_a_known_time_come_last_everywhere(self, tmp_path: Path):
+        """Cells, index and photo pages share one order, over several pages."""
+        times = {  # Every mtime is 08:00
+            "a": ("07:00", "filesystem"),
+            "b": ("09:00", "filename"),
+            "c": (None, None),
+            "d": ("10:00", "exif"),
+            "e": ("11:00", None),
+        }
+        names = [Path(f"{stem}.jpg") for stem in times]
+        man = _write_collection(tmp_path / "m.json", tmp_path / "src", names, (8, 6))
+        manifest = json.loads(man.read_text())
+        for entry, (time, source) in zip(manifest["pic"], times.values()):
+            entry["timestamp"] = time and f"2026-08-17T{time}:00Z"
+            entry["timestamp_source"] = source
+        man.write_text(json.dumps(manifest))
+        out = tmp_path / "out"
+        records = derive_collection(read_manifest(man), None, RENDITION_SPECS, out)
+        build_gallery(_cfg(man, out, 2), self.collection, records)
+
+        expected = ["b", "d", "e", "a", "c"]
+        (artifact,) = self._artifacts(out)
+        assert self._rendered_stems(out) == expected
+        assert json.loads(artifact.read_text()) == expected
+        assert self._walk(out, "b", "next") == expected
+        assert self._walk(out, "c", "prev") == expected[::-1]
+
     def test_name_length_comes_from_config(self, tmp_path: Path):
         """A configured length, not a fixed one, sizes the name's code."""
         man, out, records = _records(tmp_path, 3)

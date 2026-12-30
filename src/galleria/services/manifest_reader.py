@@ -11,7 +11,7 @@ import json
 from datetime import datetime
 from pathlib import Path
 
-from galleria.models.normpic import NormpicManifest, Pic
+from galleria.models.normpic import NormpicManifest, Pic, capture_order
 
 dt_from_iso = datetime.fromisoformat  # Shorter alias
 
@@ -96,8 +96,10 @@ def _checked_version(version: str, path: Path) -> str:
 
 
 def _sorted_pics(pics: list[Pic]) -> list[Pic]:
-    """Return pics ordered by capture time then normpic ordered relative path."""
-    return sorted(pics, key=lambda p: (p.taken_at, p.relative_path))
+    """Return pics in capture order, keyed by path without its extension."""
+    return sorted(
+        pics, key=lambda p: capture_order(p.taken_at, p.relative_path.with_suffix(""))
+    )
 
 
 def _manifest_from_json(data: dict, path: Path, pics: list[Pic]) -> NormpicManifest:

@@ -148,14 +148,23 @@ class TestPicFromEntry:
 class TestPic:
     """Tests for the Pic record."""
 
-    def test_taken_at_prefers_the_timestamp(self):
-        """A pic with a timestamp reports it as the capture time."""
-        pic = make_pic(timestamp=datetime(2026, 8, 17, 7, 45, 12, tzinfo=_UTC))
-        assert pic.taken_at == datetime(2026, 8, 17, 7, 45, 12, tzinfo=_UTC)
-
-    def test_taken_at_falls_back_to_mtime(self):
-        """A pic with no timestamp reports mtime as the capture time."""
-        assert make_pic().taken_at == datetime(2026, 8, 17, 8, 0, tzinfo=_UTC)
+    @pytest.mark.parametrize("stamped", [True, False], ids=["timestamp", "none"])
+    @pytest.mark.parametrize(
+        "source, known",
+        [
+            ("exif", True),
+            ("filename", True),
+            (None, True),
+            ("filesystem", False),
+            ("unknown", False),
+        ],
+    )
+    def test_taken_at_is_the_timestamp_only_when_known(self, source, known, stamped):
+        """A known time needs a timestamp that did not come from a guess.
+        Without one there is no time at all, and never the mtime."""
+        time = datetime(2026, 8, 17, 7, 45, 12, tzinfo=_UTC) if stamped else None
+        pic = make_pic(timestamp=time, timestamp_source=source)
+        assert pic.taken_at == (time if known else None)
 
 
 class TestManifestFromJson:
@@ -228,19 +237,24 @@ class TestManifestFromJson:
 class TestSortedPics:
     """Tests for _sorted_pics."""
 
-    def test_orders_by_capture_time(self):
-        """Pics are returned oldest first regardless of input order."""
-        a = make_pic(timestamp=datetime(2026, 1, 1, 1, 1, tzinfo=_UTC))
-        b = make_pic(timestamp=datetime(2026, 1, 1, 1, 1, microsecond=1, tzinfo=_UTC))
-        c = make_pic(mtime=datetime(2026, 8, 17, 7, 45, microsecond=2, tzinfo=_UTC))
-        assert _sorted_pics([c, b, a]) == [a, b, c]
+    def test_orders_known_times_first_then_the_rest_by_key(self):
+        """Known times come oldest first, then all others by key.
+        The others have the oldest mtimes, in the opposite order."""
+        time = datetime(2026, 1, 1, 1, 1, tzinfo=_UTC)
+        a = make_pic(relative_path=Path("z.jpg"), timestamp=time)
+        b = make_pic(
+            relative_path=Path("y.jpg"), timestamp=time.replace(microsecond=1)
+        )
+        c = make_pic(relative_path=Path("c.jpg"), mtime=time.replace(year=2021))
+        d = make_pic(relative_path=Path("d.jpg"), mtime=time.replace(year=2020))
+        assert _sorted_pics([d, c, b, a]) == [a, b, c, d]
 
-    def test_breaks_ties_on_relative_path(self):
-        """Pics sharing a capture time order by relative path."""
-        dt_a, p_a = datetime(2026, 1, 1, 1, 1, tzinfo=_UTC), Path("2026/1.jpg")
-        dt_b, p_b = datetime(2026, 1, 1, 1, 1, tzinfo=_UTC), Path("2026/2.jpg")
-        a = make_pic(timestamp=dt_a, relative_path=p_a)
-        b = make_pic(timestamp=dt_b, relative_path=p_b)
+    def test_breaks_ties_on_the_key(self):
+        """Pics sharing a capture time order by path without its extension.
+        With it, "a-1.jpg" would come first, as "-" sorts before "."."""
+        time = datetime(2026, 1, 1, 1, 1, tzinfo=_UTC)
+        a = make_pic(timestamp=time, relative_path=Path("a.jpg"))
+        b = make_pic(timestamp=time, relative_path=Path("a-1.jpg"))
         assert _sorted_pics([b, a]) == [a, b]
 
 

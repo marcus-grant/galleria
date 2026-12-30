@@ -7,7 +7,7 @@ Created: 2026-08-21
 License: AGPL-3.0-or-later
 """
 
-from galleria.models.normpic import NormpicManifest
+from galleria.models.normpic import NormpicManifest, capture_order
 from galleria.models.rendition import PicRenditions
 
 
@@ -26,4 +26,4 @@ def merge_variants(
         pic_o, pic_d = dict_o.get(k), dict_d.get(k)
         rendition = PicRenditions(key=k, original=pic_o, display=pic_d)
         renditions.append(rendition)
-    return sorted(renditions, key=(lambda p: (p.taken_at, p.key)))
+    return sorted(renditions, key=lambda r: capture_order(r.taken_at, r.key))

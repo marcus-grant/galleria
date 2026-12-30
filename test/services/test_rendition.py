@@ -71,6 +71,18 @@ class TestMergeVariants:
         renditions = merge_variants(a, b)
         assert [r.key for r in renditions] == [Path("2026/b"), Path("2026/a")]
 
+    def test_returns_records_without_a_known_time_last(self):
+        """Records with no known time follow the others, ordered by key.
+        They have the oldest mtimes, in the opposite order."""
+        time = datetime(2026, 8, 17, 10, 0, tzinfo=_UTC)
+        known = make_pic(relative_path=Path("z.jpg"), timestamp=time)
+        b = make_pic(relative_path=Path("b.jpg"), mtime=time.replace(year=2021))
+        c = make_pic(relative_path=Path("c.jpg"), mtime=time.replace(year=2020))
+        merged = merge_variants(
+            _make_manifest(pics=[c, known]), _make_manifest(pics=[b])
+        )
+        assert [r.key for r in merged] == [Path("z"), Path("b"), Path("c")]
+
     def test_absent_variant_manifest_yields_one_sided_records(self):
         """Either variant alone builds, so a None manifest merges as
         an empty set rather than failing."""

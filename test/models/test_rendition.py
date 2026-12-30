@@ -90,3 +90,23 @@ class TestPicRenditions:
         stamped = make_pic(timestamp=datetime(2026, 8, 17, 6, 0, tzinfo=timezone.utc))
         rends = PicRenditions(Path("2026/a"), original=make_pic(), thumb=stamped)
         assert rends.taken_at == stamped.timestamp
+
+    @pytest.mark.parametrize(
+        "original, display, expected",
+        [
+            ("exif", "exif", "original"),
+            ("filesystem", "exif", "display"),
+            ("filesystem", "unknown", None),
+        ],
+    )
+    def test_taken_at_is_the_first_known_time(self, original, display, expected):
+        """The original's time is used if known, then the display's, or none."""
+        early = datetime(2026, 8, 17, 6, 0, tzinfo=timezone.utc)
+        pics = {
+            "original": make_pic(timestamp=early, timestamp_source=original),
+            "display": make_pic(
+                timestamp=early.replace(hour=7), timestamp_source=display
+            ),
+        }
+        rends = PicRenditions(Path("2026/a"), **pics)
+        assert rends.taken_at == (pics[expected].timestamp if expected else None)

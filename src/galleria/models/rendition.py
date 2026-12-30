@@ -87,10 +87,7 @@ class PicRenditions:
         ]
 
     @property
-    def taken_at(self) -> datetime:
-        """From the shallowest present rendition, prefer timestamp over mtime."""
-        for _, pic in self.present:
-            if pic.timestamp:
-                return pic.timestamp
-        most_original_pic = self.present[0][1]
-        return most_original_pic.mtime
+    def taken_at(self) -> datetime | None:
+        """The first known time, shallowest rendition first, or None."""
+        times = (pic.taken_at for _, pic in self.present)
+        return next((time for time in times if time is not None), None)
