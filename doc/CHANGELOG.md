@@ -3,6 +3,31 @@
 Most recent first.
 Pre-split history is archived under [changelog/](changelog/).
 
+## 2026-12-30
+
+### fix/guest-photos
+
+Images derived before this change keep their old rotation and colors
+until they are derived again.
+
+- Derived images are upright.
+  - The source's EXIF orientation is applied, and no tag is written.
+  - A photo with damaged EXIF data still derives.
+- Transparent and palette images derive to every format.
+  - Transparent areas become white in JPEG and stay clear in WebP.
+  - 16-bit grayscale is scaled to 8 bits instead of clipped to white.
+- Derived images keep the original's colors.
+  - An RGB source's color profile is copied unchanged.
+  - Grayscale and CMYK sources with a profile are converted to sRGB.
+  - CMYK without a usable profile becomes plain RGB.
+  - A profile that is unreadable or does not match is dropped.
+- Photos without a known time come last, ordered by key.
+  - A time from the source "filesystem" or "unknown" is not known.
+  - `mtime` no longer orders anything.
+  - `Pic.taken_at` holds the rule, and both sorts use `capture_order`.
+- Grid pages are titled by their collection, not "Wedding Gallery".
+- Template marker comments name `src/galleria/template/`.
+
 ## 2026-12-29
 
 ### chr/quality-gate

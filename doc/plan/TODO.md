@@ -101,19 +101,6 @@ helper rather than the project.
 The tasks below are ordered by what unblocks what.
 Each is a separate change with its own plan and sign-off.
 
-### chr/review-cleanup
-
-Small fixes found reviewing ft/gallery-styling.
-First task after the 0.0.6 release.
-
-- `script/check_clean_install.py` comment above PACKAGE_FILES names a
-  branch; say the list is extended when package data is added.
-- `build_gallery` docstring has a line over 88 columns; rewrap it.
-- Grid pages fall back to the title "Wedding Gallery" for every
-  collection; title them by collection.
-- Template START and END comments say `src/template/`; correct them
-  to `src/galleria/template/`.
-
 ### ft/pic-page-loading
 
 Per-photo page loading, moved out of `ft/static-gallery-refinements`.
@@ -359,18 +346,6 @@ None blocks publishing; each is decided by looking at it.
   the injection mechanism marcustack builds for the deprecation
   banner and knows each file's path.
   Who owns the navbar markup is open and is the director's call.
-- STEM collision.
-  Per-photo pages are named by `key.name`, so nested manifest paths
-  flatten.
-  Two photos sharing a basename in different directories write one
-  page, silently, the second overwriting the first.
-  The wedding collection has none.
-  Trigger: any collection whose manifest has subdirectories.
-  Fix is naming by the full key or by position; decide with the
-  numbering bullet above.
-  The grid scroll script substitutes the whole key into the cell
-  template, so nested keys would also put directories into
-  per-photo hrefs.
 
 ### ft/navbar-page-controls
 
@@ -494,10 +469,8 @@ so it gets its own look.
 
 ### chr/template-markers
 
-Every template's START and END comment says `src/template/`, which is
-stale since the module layout change.
-Correct them and give each template a `{# #}` header block (summary,
-Author, Created, License), as `components/grid-scroll.j2.html` has.
+Give each template a `{# #}` header block (summary, Author, Created,
+License), as `components/grid-scroll.j2.html` has.
 
 ### ref/path-typed-interfaces
 
@@ -547,6 +520,36 @@ publishes them.
 - Per-photo pages under `pic/` have the same orphan risk when a photo
   is removed.
   Decide in the same plan whether they need the same pruning.
+
+### fix/oversized-photo
+
+Pillow refuses an image over about 179 megapixels.
+Its error is not one that derive catches, so one such photo stops the
+whole build.
+
+- Report the photo and skip it, like any other photo that fails.
+- Test that the rest of the collection still builds.
+
+### fix/photo-key-collisions
+
+A photo's key is its relative path without the extension.
+Two photos can end up sharing a page or a key, and one is then lost
+silently.
+
+- Two photos share a file name in different directories.
+  - The wedding and guest collections have none.
+  - Per-photo pages are named by `key.name`, so nested paths flatten.
+  - Both write the same page, and the second overwrites the first.
+  - Trigger: any collection whose manifest has subdirectories.
+  - The grid scroll script puts the whole key into the cell template.
+    - Nested keys would put directories into the per-photo links.
+    - No page exists at those paths.
+  - The fix is naming pages by the full key or by position.
+  - Decide it together with "Per-photo page numbering".
+    - That bullet is in `ft/static-gallery-refinements`.
+- Two photos in one manifest differ only in their extension.
+  - `merge_variants` pairs by key, so it keeps only one of them.
+  - Trigger: `a.jpg` beside `a.png` in the same directory.
 
 ## Deferred
 
