@@ -10,6 +10,7 @@ from dataclasses import replace
 import json
 from pathlib import Path
 import re
+import struct
 
 from b3c32 import verify_conformance
 import pytest
@@ -108,6 +109,138 @@ class TestDeriveRendition:
             derive_rendition(src, tmp_path, self.STEM, spec)
         assert exc.value.spec == spec
         assert isinstance(exc.value.cause, OSError)
+
+
+def _derived(src: Path, fmt: Format = Format.WEBP, dim: int = 40) -> Image.Image:
+    """Derive src and return the written image, loaded."""
+    spec = RenditionSpec(fmt, dim, 90)
+    path = derive_rendition(src, src.parent / "out", Path("derived"), spec)
+    with Image.open(path) as img:
+        img.load()
+        return img
+
+
+def _near(pixel, expected: tuple[int, ...], tolerance: int = 12) -> bool:
+    """Whether every channel is within what lossy encoding can move it."""
+    assert len(pixel) == len(expected), f"{pixel} against {expected}"
+    return all(abs(p - e) <= tolerance for p, e in zip(pixel, expected))
+
+
+ORIENTATION = 0x0112  # The EXIF tag
+
+COLORS = {
+    "R": (255, 0, 0),
+    "G": (0, 255, 0),
+    "B": (0, 0, 255),
+    "Y": (255, 255, 0),
+}
+
+
+def _corners() -> Image.Image:
+    """An 80x40 image: red and green above, blue and yellow below."""
+    img = Image.new("RGB", (80, 40))
+    for letter, spot in zip("RGBY", [(0, 0), (40, 0), (0, 20), (40, 20)]):
+        img.paste(COLORS[letter], (*spot, spot[0] + 40, spot[1] + 20))
+    return img
+
+
+def _landed(img: Image.Image) -> str:
+    """The corner colors as letters: top left, top right, then the bottom."""
+    right, bottom = img.width - 4, img.height - 4
+    found = ""
+    for spot in [(3, 3), (right, 3), (3, bottom), (right, bottom)]:
+        found += next(k for k, c in COLORS.items() if _near(img.getpixel(spot), c))
+    return found
+
+
+def _exif_with_bad_maker(orientation: int) -> bytes:
+    """EXIF holding an orientation beside a Make tag typed as a float.
+
+    Pillow reads the orientation from it but cannot write it back.
+    """
+    make = struct.pack("<HHIf", 0x010F, 11, 1, 1.0)
+    turn = struct.pack("<HHII", ORIENTATION, 3, 1, orientation)
+    ifd = struct.pack("<H", 2) + make + turn + bytes(4)
+    return b"Exif\0\0II*\0" + struct.pack("<I", 8) + ifd
+
+
+class TestOrientation:
+    """Derived images come out upright, once."""
+
+    # Where the corners belong for each value, worked out by hand from
+    # the EXIF definition of the stored row 0 and column 0.
+    UPRIGHT = {
+        1: "RGBY",
+        2: "GRYB",
+        3: "YBGR",
+        4: "BYRG",
+        5: "RBGY",
+        6: "BRYG",
+        7: "YGBR",
+        8: "GYRB",
+    }
+
+    def _src(self, directory: Path, exif: bytes | None) -> Path:
+        """Save the corner image as a JPEG with the given EXIF.
+
+        It records a resolution. Without one, Pillow looks for it in the
+        EXIF while opening the file and hides any error it meets there.
+        """
+        path = directory / "source.jpg"
+        _corners().save(path, quality=95, dpi=(72, 72), exif=exif or b"")
+        return path
+
+    def _exif(self, orientation: int) -> bytes:
+        """EXIF holding only an orientation."""
+        (exif := Image.Exif())[ORIENTATION] = orientation
+        return exif.tobytes()
+
+    @pytest.mark.parametrize("value", UPRIGHT)
+    def test_applies_every_orientation(self, value, tmp_path):
+        """Each value moves the corners and the dimensions as EXIF defines."""
+        img = _derived(self._src(tmp_path, self._exif(value)))
+        assert _landed(img) == self.UPRIGHT[value]
+        assert img.size == ((40, 20) if value < 5 else (20, 40))
+
+    def test_rotates_despite_another_damaged_tag(self, tmp_path):
+        """A readable orientation counts even if the EXIF cannot be rewritten."""
+        img = _derived(self._src(tmp_path, _exif_with_bad_maker(6)))
+        assert _landed(img) == self.UPRIGHT[6]
+
+    @pytest.mark.parametrize("value", [None, 0, 9])
+    def test_missing_or_invalid_value_leaves_the_image(self, value, tmp_path):
+        """No tag, or a value EXIF does not define, rotates nothing."""
+        exif = None if value is None else self._exif(value)
+        img = _derived(self._src(tmp_path, exif))
+        assert _landed(img) == "RGBY"
+        assert img.size == (40, 20)
+
+    @pytest.mark.parametrize("fmt", list(Format))
+    def test_output_carries_no_orientation(self, fmt, tmp_path):
+        """A viewer has no tag left to rotate the output by again."""
+        img = _derived(self._src(tmp_path, self._exif(6)), fmt)
+        assert ORIENTATION not in img.getexif()
+
+    @pytest.mark.parametrize(
+        "exif",
+        [b"Exif\0\0not a tiff header", b"Exif\0\0II*\0"],
+        ids=["bad header", "truncated"],
+    )
+    def test_unreadable_exif_still_derives(self, exif, tmp_path):
+        """EXIF that Pillow raises on costs the rotation, not the photo."""
+        src = self._src(tmp_path, exif)
+        with Image.open(src) as img, pytest.raises((SyntaxError, struct.error)):
+            img.getexif()
+        assert _landed(_derived(src)) == "RGBY"
+
+    def test_small_tiff_is_rotated_once(self, tmp_path):
+        """Pillow rotates a TIFF as it loads, so derive must not repeat it.
+        The source is within the size limit, so no resize loads it first."""
+        (exif := Image.Exif())[ORIENTATION] = 6
+        _corners().save(src := tmp_path / "source.tif", exif=exif)
+        img = _derived(src, dim=100)
+        assert _landed(img) == self.UPRIGHT[6]
+        assert img.size == (40, 80)
 
 
 class _Recorder:

@@ -3,6 +3,7 @@
 Derivation of renditions from a source image.
 Author: Marcus Grant
 Created: 2026-08-27
+Revised: 2026-12-30
 License: AGPL-3.0-or-later
 """
 
@@ -12,6 +13,7 @@ from pathlib import Path
 from typing import Callable
 
 from b3c32 import hash_b32
+from PIL import ExifTags
 from PIL import Image as Img
 
 from galleria.models.normpic import NormpicManifest, Pic
@@ -35,10 +37,39 @@ class DeriveError(Exception):
         super().__init__(msg + f"as {spec.format.value}: {cause}")
 
 
+# What turns the pixels upright for each EXIF orientation; 1 already is.
+_UPRIGHT_BY = {
+    2: Img.Transpose.FLIP_LEFT_RIGHT,
+    3: Img.Transpose.ROTATE_180,
+    4: Img.Transpose.FLIP_TOP_BOTTOM,
+    5: Img.Transpose.TRANSPOSE,
+    6: Img.Transpose.ROTATE_270,
+    7: Img.Transpose.TRANSVERSE,
+    8: Img.Transpose.ROTATE_90,
+}
+
+
+def _upright(img: Img.Image) -> Img.Image:
+    """Return img rotated as its EXIF orientation says, if it has a valid one.
+
+    ImageOps.exif_transpose is not used because it also rewrites the
+    EXIF, which fails on some damaged data that still has a readable
+    orientation.
+    """
+    img.load()  # Pillow rotates a TIFF here and then drops its orientation
+    try:
+        method = _UPRIGHT_BY.get(img.getexif().get(ExifTags.Base.Orientation, 1))
+    except Exception:  # Damaged EXIF raises many types, none worth the photo
+        return img
+    return img if method is None else img.transpose(method)
+
+
 def derive_rendition(
     src_path: Path, dest_dir: Path, stem: Path, spec: RenditionSpec
 ) -> Path:
     """Encode src_path into dest_dir as stem plus the spec's extension.
+
+    The image is written upright, without an orientation tag.
 
     The output filename comes from the spec's format, so the written
     extension can never disagree with the encoded bytes. Any OSError
@@ -53,7 +84,7 @@ def derive_rendition(
     try:
         with Img.open(src_path) as img:
             img.thumbnail((dim, dim), Img.Resampling.LANCZOS)
-            img.save(path, spec.format.pil_name, **spec.pil_args)
+            _upright(img).save(path, spec.format.pil_name, **spec.pil_args)
     except OSError as e:  # Parent class to whole domain of derive error causes
         raise DeriveError(src_path, path, spec, cause=e)
     return path
