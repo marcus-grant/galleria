@@ -14,7 +14,7 @@ import struct
 
 from b3c32 import verify_conformance
 import pytest
-from PIL import Image
+from PIL import Image, ImageCms
 
 from conftest import make_pic
 from galleria.config.default import RENDITION_SPECS
@@ -336,6 +336,151 @@ class TestTransparency:
         src = _save_png(tmp_path, img.quantize(2))
         out = _derived(src, fmt).convert("L")
         assert _near((out.getpixel((20, 10)),), (127,), tolerance=20)
+
+
+def _xyz(x: float, y: float, z: float) -> bytes:
+    """An ICC XYZ tag."""
+    return b"XYZ " + bytes(4) + struct.pack(">3i", *(round(v * 65536) for v in (x, y, z)))
+
+
+def _icc(space: bytes, pcs: bytes, device: bytes, tags: dict[bytes, bytes]) -> bytes:
+    """Build a small ICC profile, so no test needs one from the machine.
+
+    The arguments are the header's four-letter codes for color space,
+    connection space and device class, then the tags that hold the color
+    data. The tags every profile must have are added here.
+    """
+    d50 = (0.9642, 1.0, 0.8249)
+    desc = b"desc" + bytes(4) + struct.pack(">I", 5) + b"test\0" + bytes(78)
+    tags = {b"wtpt": _xyz(*d50), b"desc": desc, **tags}
+    tags[b"cprt"] = b"text" + bytes(4) + b"none\0"
+    start = 128 + 4 + 12 * len(tags)
+    table, data = struct.pack(">I", len(tags)), b""
+    for name, tag in tags.items():
+        table += name + struct.pack(">2I", start + len(data), len(tag))
+        data += tag + bytes(-len(tag) % 4)
+    head = struct.pack(">I4x4B", start + len(data), 2, 0x40, 0, 0)
+    head += device + space + pcs + bytes(12) + b"acsp" + bytes(28) + _xyz(*d50)[8:]
+    return head.ljust(128, b"\0") + table + data
+
+
+def _ink_table() -> bytes:
+    """An ICC table from CMYK to Lab that no plain conversion resembles.
+
+    No ink is white. Any ink at full strength is a neutral gray of
+    L* 50, where a plain conversion turns full cyan into (0, 255, 255).
+    """
+    identity = struct.pack(">9i", *(65536 * (i % 4 == 0) for i in range(9)))
+    ramp = bytes(range(256))
+    corners = bytes([255, 128, 128]) + bytes([128, 128, 128]) * 15
+    head = b"mft1" + bytes(4) + bytes([4, 3, 2, 0]) + identity
+    return head + ramp * 4 + corners + ramp * 3
+
+
+LINEAR = b"curv" + bytes(8)  # A curve with no entries, which means linear
+GRAY_ICC = _icc(b"GRAY", b"XYZ ", b"mntr", {b"kTRC": LINEAR})
+CMYK_ICC = _icc(b"CMYK", b"Lab ", b"prtr", {b"A2B0": _ink_table()})
+EMPTY_CMYK_ICC = _icc(b"CMYK", b"Lab ", b"prtr", {})  # Readable, cannot convert
+LINEAR_RGB_ICC = _icc(
+    b"RGB ",
+    b"XYZ ",
+    b"mntr",
+    {
+        b"rXYZ": _xyz(0.4361, 0.2225, 0.0139),
+        b"gXYZ": _xyz(0.3851, 0.7169, 0.0971),
+        b"bXYZ": _xyz(0.1431, 0.0606, 0.7141),
+        **{curve: LINEAR for curve in (b"rTRC", b"gTRC", b"bTRC")},
+    },
+)
+SRGB_ICC = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+
+BROWN = (200, 100, 50)
+CYAN_INK = (255, 0, 0, 0)
+
+
+@pytest.mark.parametrize("fmt", list(Format))
+class TestColor:
+    """Derived images look like their source, whatever its color space."""
+
+    def _flat_jpeg(self, directory: Path, mode: str, color, profile: bytes) -> Path:
+        """Save a flat JPEG source, with a profile unless it is empty."""
+        path = directory / "source.jpg"
+        img = Image.new(mode, (80, 40), color)
+        img.save(path, quality=95, icc_profile=profile or None)
+        return path
+
+    @pytest.mark.parametrize("profile", [SRGB_ICC, LINEAR_RGB_ICC], ids=["srgb", "own"])
+    @pytest.mark.parametrize("kind", ["rgb", "rgba", "palette"])
+    def test_rgb_keeps_its_profile_and_pixels(self, kind, profile, fmt, tmp_path):
+        """The profile is copied byte for byte, and the pixels stay as they
+        were. Converting them out of the linear profile would show."""
+        img = _halves("RGB", RED, BROWN)
+        if kind == "rgba":
+            img = _halves("RGBA", (*RED, 0), (*BROWN, 255))
+        elif kind == "palette":
+            img = img.quantize(4)
+        out = _derived(_save_png(tmp_path, img, icc_profile=profile), fmt)
+        assert out.info.get("icc_profile") == profile
+        assert _near(out.convert("RGB").getpixel((35, 10)), BROWN)
+        if kind == "rgba" and fmt is Format.WEBP:
+            assert out.getchannel("A").getpixel((5, 10)) == 0
+        elif kind == "rgba":
+            assert _near(out.getpixel((5, 10)), WHITE)
+
+    @pytest.mark.parametrize("kind", ["gray", "gray alpha", "gray 16 bit"])
+    def test_gray_with_a_profile_becomes_srgb(self, kind, fmt, tmp_path):
+        """Linear gray 55 is 128 in sRGB, and the gray profile is not kept."""
+        img = _halves("L", 0, 55)
+        if kind == "gray alpha":
+            img = _halves("LA", (0, 0), (55, 255))
+        elif kind == "gray 16 bit":
+            img = Image.new("I;16", (80, 40), 55 * 257)
+        out = _derived(_save_png(tmp_path, img, icc_profile=GRAY_ICC), fmt)
+        assert _near(out.convert("RGB").getpixel((35, 10)), (128, 128, 128), 4)
+        assert not out.info.get("icc_profile")
+        if kind == "gray alpha" and fmt is Format.WEBP:
+            assert out.getchannel("A").getpixel((5, 10)) == 0
+        elif kind == "gray alpha":
+            assert _near(out.getpixel((5, 10)), WHITE)
+
+    def test_cmyk_with_a_profile_becomes_srgb(self, fmt, tmp_path):
+        """The profile decides the color: its full cyan is a mid gray."""
+        out = _derived(self._flat_jpeg(tmp_path, "CMYK", CYAN_INK, CMYK_ICC), fmt)
+        assert out.mode == "RGB"
+        assert _near(out.getpixel((35, 10)), (119, 119, 119), 4)
+        assert not out.info.get("icc_profile")
+
+    def test_cmyk_without_a_profile_becomes_plain_rgb(self, fmt, tmp_path):
+        """Browsers do not reliably show CMYK, so none is written."""
+        out = _derived(self._flat_jpeg(tmp_path, "CMYK", CYAN_INK, b""), fmt)
+        assert out.mode == "RGB"
+        assert _near(out.getpixel((35, 10)), (0, 255, 255))
+
+    @pytest.mark.parametrize(
+        "mode, color, profile, expected",
+        [
+            ("RGB", BROWN, b"not a profile" * 20, BROWN),
+            ("RGB", BROWN, GRAY_ICC, BROWN),
+            ("L", 55, LINEAR_RGB_ICC, (55, 55, 55)),
+            ("CMYK", CYAN_INK, LINEAR_RGB_ICC, (0, 255, 255)),
+            ("CMYK", CYAN_INK, EMPTY_CMYK_ICC, (0, 255, 255)),
+        ],
+        ids=[
+            "unreadable",
+            "gray on rgb",
+            "rgb on gray",
+            "rgb on cmyk",
+            "cannot convert",
+        ],
+    )
+    def test_unusable_profile_is_dropped(
+        self, mode, color, profile, expected, fmt, tmp_path
+    ):
+        """The photo still derives, as if it had no profile."""
+        out = _derived(self._flat_jpeg(tmp_path, mode, color, profile), fmt)
+        assert out.mode in ("RGB", "L")
+        assert _near(out.convert("RGB").getpixel((35, 10)), expected)
+        assert not out.info.get("icc_profile")
 
 
 class _Recorder:

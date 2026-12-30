@@ -9,11 +9,12 @@ License: AGPL-3.0-or-later
 
 from dataclasses import replace
 from datetime import datetime, timezone
+from io import BytesIO
 from pathlib import Path
 from typing import Callable
 
 from b3c32 import hash_b32
-from PIL import ExifTags
+from PIL import ExifTags, ImageCms
 from PIL import Image as Img
 
 from galleria.models.normpic import NormpicManifest, Pic
@@ -83,6 +84,60 @@ def _working_mode(img: Img.Image) -> Img.Image:
     return img
 
 
+# The color space a profile must describe to fit an image of each mode.
+_PROFILE_SPACE = {
+    "RGB": "RGB ",
+    "RGBA": "RGB ",
+    "L": "GRAY",
+    "LA": "GRAY",
+    "CMYK": "CMYK",
+}
+
+
+def _usable_profile(mode: str, icc: bytes | None) -> ImageCms.ImageCmsProfile | None:
+    """Return icc opened, or None if it is unreadable or does not fit mode."""
+    if not icc:
+        return None
+    try:
+        profile = ImageCms.ImageCmsProfile(BytesIO(icc))
+    except (OSError, ImageCms.PyCMSError):
+        return None
+    # getattr, because Pillow annotates this attribute as the file it was read from
+    space = getattr(profile.profile, "xcolor_space", None)
+    return profile if space and space == _PROFILE_SPACE.get(mode) else None
+
+
+def _to_srgb(img: Img.Image, profile: ImageCms.ImageCmsProfile) -> Img.Image:
+    """Return img converted from profile to sRGB, keeping any alpha."""
+    alpha = img.getchannel("A") if img.mode == "LA" else None
+    ink = img if alpha is None else img.getchannel("L")
+    srgb = ImageCms.createProfile("sRGB")
+    out = ImageCms.profileToProfile(ink, profile, srgb, outputMode="RGB")
+    assert out is not None, "only an in-place conversion returns None"
+    if alpha is not None:
+        out.putalpha(alpha)
+    return out
+
+
+def _with_color(img: Img.Image, icc: bytes | None) -> tuple[Img.Image, bytes]:
+    """Return img ready to encode, and the profile to write or empty bytes.
+
+    An RGB image keeps its pixels and its profile. Grayscale and CMYK
+    with a profile are converted to sRGB instead, because their profile
+    does not fit an RGB file. CMYK never stays CMYK. A profile that
+    cannot be used is dropped.
+    """
+    profile = _usable_profile(img.mode, icc)
+    if profile is not None and icc is not None:
+        if img.mode in ("RGB", "RGBA"):
+            return img, icc
+        try:
+            return _to_srgb(img, profile), b""
+        except ImageCms.PyCMSError:  # Readable, but lacks what converting needs
+            pass
+    return (img.convert("RGB") if img.mode == "CMYK" else img), b""
+
+
 def _on_white(img: Img.Image) -> Img.Image:
     """Return img with its transparent areas on white, and no alpha."""
     if img.mode not in ("RGBA", "LA"):
@@ -98,6 +153,8 @@ def derive_rendition(
 
     The image is written upright, without an orientation tag.
     Transparent areas stay transparent in WebP and become white in JPEG.
+    An RGB source's color profile is copied into the output, and other
+    sources with a profile are converted to sRGB.
 
     The output filename comes from the spec's format, so the written
     extension can never disagree with the encoded bytes. Any OSError
@@ -113,10 +170,10 @@ def derive_rendition(
         with Img.open(src_path) as src:
             img = _working_mode(src)
             img.thumbnail((dim, dim), Img.Resampling.LANCZOS)
-            img = _upright(img)
+            img, icc = _with_color(_upright(img), src.info.get("icc_profile"))
             if spec.format.pil_name == "JPEG":
                 img = _on_white(img)
-            img.save(path, spec.format.pil_name, **spec.pil_args)
+            img.save(path, spec.format.pil_name, icc_profile=icc, **spec.pil_args)
     except OSError as e:  # Parent class to whole domain of derive error causes
         raise DeriveError(src_path, path, spec, cause=e)
     return path
